@@ -118,9 +118,27 @@ def test_a_proxy_from_any_part_of_the_launch_environment_counts(where):
     assert argv[1] == "--require" and argv[2].endswith(kas_engine_proxy.PRELOAD_NAME)
     settings = json.loads(env[kas_engine_proxy.CONFIG_ENV])
     assert (settings["host"], settings["port"], settings["tls"]) == ("p.example", 3128, False)
+    assert "https_proxy" not in env
     assert base64.b64decode(settings["auth"].split()[1]).decode() == f"user:{_PASSWORD}"
     assert settings["label"] == "http://p.example:3128"
     assert _PASSWORD not in " ".join(argv)
+
+
+def test_a_schemeless_proxy_env_var_gets_an_http_scheme_for_the_engine():
+    ctx = _ctx({"HTTPS_PROXY": "127.0.0.1:8070", "HTTP_PROXY": "127.0.0.1:8070"})
+    argv, env = kas_engine_proxy.apply(["node", "server.js"], ctx)
+    assert argv[1] == "--require" and argv[2].endswith(kas_engine_proxy.PRELOAD_NAME)
+    assert env["HTTPS_PROXY"] == "http://127.0.0.1:8070"
+    assert env["HTTP_PROXY"] == "http://127.0.0.1:8070"
+    settings = json.loads(env[kas_engine_proxy.CONFIG_ENV])
+    assert (settings["host"], settings["port"], settings["tls"]) == ("127.0.0.1", 8070, False)
+
+
+def test_a_schemeless_proxy_is_still_normalized_when_node_use_env_proxy_is_set():
+    ctx = _ctx({"HTTPS_PROXY": "127.0.0.1:8070", "NODE_USE_ENV_PROXY": "1"})
+    argv, env = kas_engine_proxy.apply(["node", "server.js"], ctx)
+    assert argv == ["node", "server.js"]
+    assert env == {"HTTPS_PROXY": "http://127.0.0.1:8070"}
 
 
 def test_a_proxy_that_machine_mode_drops_does_not_reach_the_engine():

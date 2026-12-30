@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote_to_bytes, urlsplit
 
 from kiro_crew.acp.kas_key_preload import preload_dir, with_preload, write_preload
-from kiro_crew.http_proxy import child_proxy, proxy_label
+from kiro_crew.http_proxy import _PROXY_ENV_VARS, child_proxy, proxy_label, usable_entry
 from kiro_crew.mcp_remote_route import LOCAL_HOST_SUFFIXES, LOCAL_LOOKUP_SECS
 
 if TYPE_CHECKING:
@@ -248,17 +248,18 @@ def apply(
     env = {**ctx.environ, **agent_env, **(ctx.extra_env or {})}
     if machine is not None:
         drop_engine_env(env, machine)
+    normalized = _schemeless_proxy_env(env)
     if env.get(_NODE_USE_ENV_PROXY) == "1":
-        return argv, {}
+        return argv, normalized
     chosen = child_proxy(env)
     if chosen is None:
-        return argv, {}
+        return argv, normalized
     proxy, bypass = chosen
     try:
         preload = write_preload(preload_dir() / PRELOAD_NAME, _PRELOAD)
     except OSError as exc:
         logger.warning("the engine starts without the HTTP proxy: %s", exc)
-        return argv, {}
+        return argv, normalized
     try:
         config = _config(proxy, bypass)
     except ValueError as exc:  # its text can hold a part of the password
@@ -266,8 +267,20 @@ def apply(
             "the engine starts without the HTTP proxy: its address cannot be read (%s)",
             type(exc).__name__,
         )
-        return argv, {}
-    return with_preload(argv, preload), {CONFIG_ENV: json.dumps(config)}
+        return argv, normalized
+    return with_preload(argv, preload), {**normalized, CONFIG_ENV: json.dumps(config)}
+
+
+def _schemeless_proxy_env(env: dict[str, str]) -> dict[str, str]:
+    """Prefix bare ``host:port`` proxy env vars with ``http://`` for the engine's own client."""
+    out: dict[str, str] = {}
+    for key in _PROXY_ENV_VARS:
+        raw = env.get(key, "").strip()
+        if not raw or "://" in raw:
+            continue
+        if usable_entry({"p": raw}, ("p",), schemeless=True, for_aiohttp=False) is not None:
+            out[key] = f"http://{raw}"
+    return out
 
 
 def _config(proxy: str, bypass: list[dict[str, Any]]) -> dict[str, Any]:
